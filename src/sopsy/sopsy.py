@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import tempfile
 from enum import Enum
@@ -236,3 +237,20 @@ class Sops:
         """
         cmd = [str(self.bin), *self.config, "rotate", *self.global_args, str(self.file)]
         return run_cmd(cmd, to_dict=to_dict)
+
+    def set(self, key: list[str], value: str | int | dict[str, Any]) -> None:
+        """Set a specific key in a SOPS encrypted file."""
+        key_string = ""
+        for k in key:
+            key_string += f'["{k}"]'
+        cmd = [
+            str(self.bin),
+            *self.config,
+            "set",
+            str(self.file),
+            *self.global_args,
+            key_string,
+            "--value-stdin",
+        ]
+
+        return run_cmd(cmd, input_data=json.dumps(value), to_dict=False)

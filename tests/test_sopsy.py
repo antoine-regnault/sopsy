@@ -483,6 +483,26 @@ def test_sops_get_default(tmp_path: Path) -> None:
     assert g == "hello"
 
 
+def test_sops_set_json(tmp_path: Path) -> None:
+    """Test sops.Sops.set function."""
+    sops_file = tmp_path / "secret.json"
+    _ = sops_file.write_text(SECRET_JSON)
+    sopsy.Sops(sops_file).set(["foo"], "bar")
+    file_dict = utils.get_dict(sops_file.read_text())
+    assert file_dict["foo"].startswith("ENC[")
+    assert file_dict["hello"] == utils.get_dict(SECRET_JSON)["hello"]
+
+
+def test_sops_set_yaml(tmp_path: Path) -> None:
+    """Test sops.Sops.set function."""
+    sops_file = tmp_path / "secret.yaml"
+    _ = sops_file.write_text(SECRET_YAML)
+    sopsy.Sops(sops_file).set(["foo"], "bar")
+    file_dict = utils.get_dict(sops_file.read_text())
+    assert file_dict["foo"].startswith("ENC[")
+    assert file_dict["hello"] == utils.get_dict(SECRET_YAML)["hello"]
+
+
 def _not_return_sops_path(*_args: Any, **_kwargs: Any) -> None:
     return None
 
