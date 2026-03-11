@@ -112,3 +112,4 @@ def run_cmd(
     if to_dict:
         return get_dict(proc.stdout)
     return proc.stdout
+

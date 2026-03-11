@@ -9,8 +9,6 @@ from sopsy.errors import SopsyConfigNotFoundError
 from sopsy.errors import SopsyError
 from sopsy.errors import SopsyUnparsableOutpoutTypeError
 from sopsy.sopsy import Sops
-from sopsy.sopsy import SopsyInOutType
-from sopsy.sopsy import SopsyInputSource
 
 __all__ = [
     "Sops",
@@ -18,7 +16,5 @@ __all__ = [
     "SopsyCommandNotFoundError",
     "SopsyConfigNotFoundError",
     "SopsyError",
-    "SopsyInOutType",
-    "SopsyInputSource",
     "SopsyUnparsableOutpoutTypeError",
 ]

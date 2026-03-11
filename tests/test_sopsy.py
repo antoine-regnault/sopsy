@@ -1,13 +1,16 @@
 """SOPSy Tests."""
 
+import json
 import os
 import shutil
 import subprocess
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 from typing import NoReturn
 
 import pytest
+import yaml
 
 from sopsy import errors
 from sopsy import sopsy
@@ -19,7 +22,7 @@ os.environ["SOPS_AGE_KEY"] = (
 os.environ["SOPS_AGE_RECIPIENTS"] = (
     "age13q0ur562d70500mmsnxlhnmpu0cemanf9muk7tyeum0r88gnfa2scrus0l"
 )
-PLAIN_YAML = "hello: world"
+PLAIN_DATA = {"hello": "world"}
 SECRET_YAML = r"""hello: ENC[AES256_GCM,data:yPLskFo=,iv:9UE/ZnohaTLw8CM0LUJLpHvauXqMK1elqlFx/P8NdqU=,tag:jcHJo4pVgIAH5Jv+k8MlSg==,type:str]
 sops:
     kms: []
@@ -42,7 +45,6 @@ sops:
     unencrypted_suffix: _unencrypted
     version: 3.9.1
 """  # noqa: E501, S105
-PLAIN_JSON = '{"hello":"world"}'
 SECRET_JSON = r"""{
 	"hello": "ENC[AES256_GCM,data:+QKTxfo=,iv:2h3rGwu4OZrJ/5JUlDxQXoN8iMOplViUnvC3lASRJ1g=,tag:413/HvDtt5IDBXpxNqxPaQ==,type:str]",
 	"sops": {
@@ -250,67 +252,6 @@ def test_sops_init_config(tmp_path: Path) -> None:
     )
 
 
-def test_sops_init_extract(tmp_path: Path) -> None:
-    """Test sops.Sops.__init__ function with extract arg."""
-    sops_file = tmp_path / "secret.json"
-    _ = sops_file.write_text('{"hello":"world"}')
-    s = sopsy.Sops(
-        sops_file,
-        extract='["hello"]',
-    )
-    assert "--extract" in s.global_args
-
-
-def test_sops_init_inplace(tmp_path: Path) -> None:
-    """Test sops.Sops.__init__ function with in_place arg."""
-    sops_file = tmp_path / "secret.json"
-    _ = sops_file.write_text(SECRET_JSON)
-    s = sopsy.Sops(
-        sops_file,
-        in_place=True,
-    )
-    d = s.decrypt()
-    assert "--in-place" in s.global_args
-    assert d is None
-
-
-def test_sops_init_inputtype(tmp_path: Path) -> None:
-    """Test sops.Sops.__init__ function with input_type arg."""
-    sops_file = tmp_path / "secret.json"
-    _ = sops_file.write_text('{"hello":"world"}')
-    s = sopsy.Sops(
-        sops_file,
-        input_type=sopsy.SopsyInOutType.JSON,
-    )
-    assert "--input-type" in s.global_args
-    assert "json" in s.global_args
-
-
-def test_sops_init_output(tmp_path: Path) -> None:
-    """Test sops.Sops.__init__ function with output arg."""
-    sops_file = tmp_path / "secret.json"
-    _ = sops_file.write_text(SECRET_JSON)
-    s = sopsy.Sops(
-        sops_file,
-        output=Path("plain.json"),
-    )
-    d = s.decrypt()
-    assert "--output" in s.global_args
-    assert d is None
-
-
-def test_sops_init_outputtype(tmp_path: Path) -> None:
-    """Test sops.Sops.__init__ function with output_type arg."""
-    sops_file = tmp_path / "secret.json"
-    _ = sops_file.write_text('{"hello":"world"}')
-    s = sopsy.Sops(
-        sops_file,
-        output_type=sopsy.SopsyInOutType.YAML,
-    )
-    assert "--output-type" in s.global_args
-    assert "yaml" in s.global_args
-
-
 def test_sops_init_default_bin(tmp_path: Path) -> None:
     """Test sops.Sops.__init__ function with binary_path arg."""
     sops_file = tmp_path / "secret.json"
@@ -346,17 +287,6 @@ def test_sops_decrypt_json(tmp_path: Path) -> None:
     assert d == {"hello": "world"}
 
 
-def test_sops_decrypt_json_from_stdin() -> None:
-    """Test sops.Sops.decrypt with JSON data function."""
-    d = sopsy.Sops(
-        SECRET_JSON,
-        input_source=sopsy.SopsyInputSource.STDIN,
-        input_type="json",
-    ).decrypt()
-    assert isinstance(d, dict)
-    assert d == {"hello": "world"}
-
-
 def test_sops_decrypt_yaml(tmp_path: Path) -> None:
     """Test sops.Sops.decrypt function with YAML data."""
     sops_file = tmp_path / "secret.yaml"
@@ -366,35 +296,12 @@ def test_sops_decrypt_yaml(tmp_path: Path) -> None:
     assert d == {"hello": "world"}
 
 
-def test_sops_decrypt_yaml_from_stdin() -> None:
-    """Test sops.Sops.decrypt with YAML data function."""
-    d = sopsy.Sops(
-        SECRET_YAML,
-        input_source=sopsy.SopsyInputSource.STDIN,
-        input_type="yaml",
-    ).decrypt()
-    assert isinstance(d, dict)
-    assert d == {"hello": "world"}
-
-
 def test_sops_encrypt_json(tmp_path: Path) -> None:
     """Test sops.Sops.encrypt function with JSON data."""
     sops_file = tmp_path / "secret.json"
-    _ = sops_file.write_text(PLAIN_JSON)
-    e = sopsy.Sops(sops_file).encrypt()
-    assert isinstance(e, dict)
-    assert "sops" in e
-    assert "hello" in e
-    assert e["hello"].startswith("ENC[")
 
-
-def test_sops_encrypt_json_from_stdin() -> None:
-    """Test sops.Sops.encrypt function with JSON data from stdin."""
-    e = sopsy.Sops(
-        PLAIN_JSON,
-        input_source=sopsy.SopsyInputSource.STDIN,
-        input_type="json",
-    ).encrypt()
+    sopsy.Sops(sops_file).encrypt(PLAIN_DATA)
+    e = json.loads(sops_file.read_text())
     assert isinstance(e, dict)
     assert "sops" in e
     assert "hello" in e
@@ -404,46 +311,12 @@ def test_sops_encrypt_json_from_stdin() -> None:
 def test_sops_encrypt_yaml(tmp_path: Path) -> None:
     """Test sops.Sops.encrypt function with YAML data."""
     sops_file = tmp_path / "secret.yaml"
-    _ = sops_file.write_text(PLAIN_YAML)
-    e = sopsy.Sops(sops_file).encrypt()
+    sopsy.Sops(sops_file).encrypt(PLAIN_DATA)
+    e = yaml.safe_load(sops_file.read_text())
     assert isinstance(e, dict)
     assert "sops" in e
     assert "hello" in e
     assert e["hello"].startswith("ENC[")
-
-
-def test_sops_encrypt_yaml_from_stdin() -> None:
-    """Test sops.Sops.encrypt function with YAML data from stdin."""
-    e = sopsy.Sops(
-        PLAIN_YAML,
-        input_source=sopsy.SopsyInputSource.STDIN,
-        input_type="yaml",
-    ).encrypt()
-    assert isinstance(e, dict)
-    assert "sops" in e
-    assert "hello" in e
-    assert e["hello"].startswith("ENC[")
-
-
-def test_sops_from_stdin_missing_input_type() -> None:
-    """Test missing input_type when using stdin input_source."""
-    with pytest.raises(errors.SopsyError):
-        _ = sopsy.Sops(
-            PLAIN_YAML,
-            input_source=sopsy.SopsyInputSource.STDIN,
-        )
-
-
-def test_sops_path_from_stdin(tmp_path: Path) -> None:
-    """Ensure that trying to encrypt a Path from stdin fails."""
-    sops_file = tmp_path / "secret.yaml"
-    _ = sops_file.write_text(PLAIN_YAML)
-    with pytest.raises(errors.SopsyError):
-        _ = sopsy.Sops(
-            sops_file,
-            input_source=sopsy.SopsyInputSource.STDIN,
-            input_type="yaml",
-        )
 
 
 def test_sops_rotate(tmp_path: Path) -> None:
@@ -501,6 +374,422 @@ def test_sops_set_yaml(tmp_path: Path) -> None:
     file_dict = utils.get_dict(sops_file.read_text())
     assert file_dict["foo"].startswith("ENC[")
     assert file_dict["hello"] == utils.get_dict(SECRET_YAML)["hello"]
+
+
+COMPLEX_DATA = {
+    "simple_key": "simple_value",
+    "another_key": "another_value",
+    "list_values": ["item1", "item2", "item3", "item4", "item5", "item6"],
+}
+
+
+def test_smart_encrypt_no_file_exist(tmp_path: Path) -> None:
+    """Test sops.Sops.smart_encrypt function."""
+    sops_file = tmp_path / "secret.yaml"
+
+    sops = sopsy.Sops(sops_file)
+
+    sops.smart_encrypt(COMPLEX_DATA)
+    assert sops_file.exists()
+
+    e = utils.get_dict(sops_file.read_text())
+    assert "sops" in e
+    assert "simple_key" in e
+    assert "another_key" in e
+    assert e["simple_key"].startswith("ENC[")
+    assert e["another_key"].startswith("ENC[")
+    for i in range(e["list_values"].__len__()):
+        assert e["list_values"][i].startswith("ENC[")
+
+
+def test_smart_encrypt_no_changes(tmp_path: Path) -> None:
+    """Test sops.Sops.smart_encrypt function."""
+    sops_file = tmp_path / "secret.yaml"
+
+    sops = sopsy.Sops(sops_file)
+    sops.encrypt(COMPLEX_DATA)
+    before = sops_file.read_text()
+
+    sops.smart_encrypt(COMPLEX_DATA)
+
+    after = sops_file.read_text()
+    assert before == after
+
+
+def test_smart_encrypt_value_change(tmp_path: Path) -> None:
+    """Test sops.Sops.smart_encrypt function."""
+    sops_file = tmp_path / "secret.yaml"
+
+    sops = sopsy.Sops(sops_file)
+    sops.encrypt(COMPLEX_DATA)
+    before = utils.get_dict(sops_file.read_text())
+
+    new_data = deepcopy(COMPLEX_DATA)
+    new_data["simple_key"] = "new_value"
+
+    sops.smart_encrypt(new_data)
+
+    after = utils.get_dict(sops_file.read_text())
+    assert before != after
+    assert new_data == sops.decrypt()
+    assert before["simple_key"] != after["simple_key"]
+    assert before["another_key"] == after["another_key"]
+    assert before["list_values"] == after["list_values"]
+    assert new_data == sops.decrypt()
+
+
+def test_smart_encrypt_key_removed(tmp_path: Path) -> None:
+    """Test sops.Sops.smart_encrypt function."""
+    sops_file = tmp_path / "secret.yaml"
+
+    sops = sopsy.Sops(sops_file)
+    sops.encrypt(COMPLEX_DATA)
+    before = utils.get_dict(sops_file.read_text())
+
+    new_data = deepcopy(COMPLEX_DATA)
+    new_data.pop("simple_key")
+
+    sops.smart_encrypt(new_data)
+
+    after = utils.get_dict(sops_file.read_text())
+    assert before != after
+    assert new_data == sops.decrypt()
+
+    assert "simple_key" not in after
+    assert before["another_key"] == after["another_key"]
+    assert before["list_values"] == after["list_values"]
+
+
+def test_smart_encrypt_key_added(tmp_path: Path) -> None:
+    sops_file = tmp_path / "secret.yaml"
+
+    sops = sopsy.Sops(sops_file)
+    sops.encrypt(COMPLEX_DATA)
+    before = utils.get_dict(sops_file.read_text())
+
+    new_data = deepcopy(COMPLEX_DATA)
+    new_data["new_key"] = "new_value"
+
+    sops.smart_encrypt(new_data)
+
+    after = utils.get_dict(sops_file.read_text())
+    assert before != after
+    assert new_data == sops.decrypt()
+
+    assert "new_key" in after
+    assert before["simple_key"] == after["simple_key"]
+    assert before["another_key"] == after["another_key"]
+    assert before["list_values"] == after["list_values"]
+
+
+def test_smart_encrypt_key_nested_added(tmp_path: Path) -> None:
+    sops_file = tmp_path / "secret.yaml"
+
+    sops = sopsy.Sops(sops_file)
+    sops.encrypt(COMPLEX_DATA)
+    before = utils.get_dict(sops_file.read_text())
+
+    new_data = deepcopy(COMPLEX_DATA)
+    new_data["new_key"] = {"nested_key": "nested_value"}
+
+    sops.smart_encrypt(new_data)
+
+    after = utils.get_dict(sops_file.read_text())
+    assert before != after
+    assert new_data == sops.decrypt()
+
+    assert "new_key" in after
+    assert "nested_key" in after["new_key"]
+    assert after["new_key"]["nested_key"].startswith("ENC[")
+
+    assert before["simple_key"] == after["simple_key"]
+    assert before["another_key"] == after["another_key"]
+    assert before["list_values"] == after["list_values"]
+
+
+@pytest.mark.parametrize("ignore_order", [True, False])
+def test_smart_encrypt_key_list_add(tmp_path: Path, *, ignore_order: bool) -> None:
+    """Test sops.Sops.smart_encrypt function."""
+    sops_file = tmp_path / "secret.yaml"
+
+    sops = sopsy.Sops(sops_file)
+    sops.encrypt(COMPLEX_DATA)
+    before = utils.get_dict(sops_file.read_text())
+
+    new_data = deepcopy(COMPLEX_DATA)
+    new_data["list_values"].append("new_item")
+
+    sops.smart_encrypt(new_data, ignore_order=ignore_order)
+
+    after = utils.get_dict(sops_file.read_text())
+    assert before != after
+    assert new_data == sops.decrypt()
+
+    assert before["simple_key"] == after["simple_key"]
+    assert before["another_key"] == after["another_key"]
+    assert before["list_values"] != after["list_values"]
+
+    assert len(after["list_values"]) == len(before["list_values"]) + 1
+
+
+def test_smart_encrypt_key_list_add_multiple(tmp_path: Path) -> None:
+    """Test sops.Sops.smart_encrypt function."""
+    sops_file = tmp_path / "secret.yaml"
+
+    sops = sopsy.Sops(sops_file)
+    sops.encrypt(COMPLEX_DATA)
+    before = utils.get_dict(sops_file.read_text())
+
+    new_data = deepcopy(COMPLEX_DATA)
+    new_data["list_values"].append("new_item1")
+    new_data["list_values"].append("new_item2")
+    new_data["list_values"].append("new_item3")
+
+    sops.smart_encrypt(new_data)
+
+    after = utils.get_dict(sops_file.read_text())
+    assert before != after
+    assert new_data == sops.decrypt()
+
+    assert before["simple_key"] == after["simple_key"]
+    assert before["another_key"] == after["another_key"]
+    assert before["list_values"] != after["list_values"]
+
+    assert len(after["list_values"]) == len(before["list_values"]) + 3
+
+
+@pytest.mark.parametrize("ignore_order", [True, False])
+def test_smart_encrypt_key_list_add_in_middle(
+    tmp_path: Path, *, ignore_order: bool
+) -> None:
+    """Test sops.Sops.smart_encrypt function."""
+    sops_file = tmp_path / "secret.yaml"
+
+    sops = sopsy.Sops(sops_file)
+    sops.encrypt(COMPLEX_DATA)
+    before = utils.get_dict(sops_file.read_text())
+
+    new_data = deepcopy(COMPLEX_DATA)
+    new_data["list_values"].insert(5, "new_item1")
+
+    sops.smart_encrypt(new_data, ignore_order=ignore_order)
+
+    after = utils.get_dict(sops_file.read_text())
+    assert before != after
+    assert new_data == sops.decrypt()
+
+    assert before["simple_key"] == after["simple_key"]
+    assert before["another_key"] == after["another_key"]
+    assert before["list_values"] != after["list_values"]
+
+    assert len(after["list_values"]) == len(before["list_values"]) + 1
+
+
+@pytest.mark.parametrize("ignore_order", [True, False])
+def test_smart_encrypt_key_list_change(tmp_path: Path, *, ignore_order: bool) -> None:
+    """Test sops.Sops.smart_encrypt function."""
+    sops_file = tmp_path / "secret.yaml"
+
+    sops = sopsy.Sops(sops_file)
+    sops.encrypt(COMPLEX_DATA)
+    before = utils.get_dict(sops_file.read_text())
+
+    new_data = deepcopy(COMPLEX_DATA)
+    new_data["list_values"][1] = "new_item"
+
+    sops.smart_encrypt(new_data, ignore_order=ignore_order)
+
+    after = utils.get_dict(sops_file.read_text())
+    assert before != after
+    assert new_data == sops.decrypt()
+
+    assert before["simple_key"] == after["simple_key"]
+    assert before["another_key"] == after["another_key"]
+    assert before["list_values"] != after["list_values"]
+
+
+@pytest.mark.parametrize("ignore_order", [True, False])
+def test_smart_encrypt_key_list_pop(tmp_path: Path, *, ignore_order: bool) -> None:
+    """Test sops.Sops.smart_encrypt function."""
+    sops_file = tmp_path / "secret.yaml"
+
+    sops = sopsy.Sops(sops_file)
+    sops.encrypt(COMPLEX_DATA)
+    before = utils.get_dict(sops_file.read_text())
+
+    new_data = deepcopy(COMPLEX_DATA)
+    new_data["list_values"].pop()
+
+    sops.smart_encrypt(new_data, ignore_order=ignore_order)
+
+    after = utils.get_dict(sops_file.read_text())
+    assert before != after
+    assert new_data == sops.decrypt()
+
+    assert before["simple_key"] == after["simple_key"]
+    assert before["another_key"] == after["another_key"]
+    assert before["list_values"] != after["list_values"]
+
+
+@pytest.mark.parametrize("ignore_order", [True, False])
+def test_smart_encrypt_key_list_pop_multiple(
+    tmp_path: Path, *, ignore_order: bool
+) -> None:
+    """Test sops.Sops.smart_encrypt function."""
+    sops_file = tmp_path / "secret.yaml"
+
+    sops = sopsy.Sops(sops_file)
+    sops.encrypt(COMPLEX_DATA)
+    before = utils.get_dict(sops_file.read_text())
+
+    new_data = deepcopy(COMPLEX_DATA)
+    new_data["list_values"].pop()
+    new_data["list_values"].pop()
+    new_data["list_values"].pop()
+
+    sops.smart_encrypt(new_data, ignore_order=ignore_order)
+
+    after = utils.get_dict(sops_file.read_text())
+    assert before != after
+    assert new_data == sops.decrypt()
+
+    assert before["simple_key"] == after["simple_key"]
+    assert before["another_key"] == after["another_key"]
+    assert before["list_values"] != after["list_values"]
+
+
+@pytest.mark.parametrize("ignore_order", [True, False])
+def test_smart_encrypt_key_list_complex_changes(
+    tmp_path: Path, *, ignore_order: bool
+) -> None:
+    """Test sops.Sops.smart_encrypt function."""
+    sops_file = tmp_path / "secret.yaml"
+
+    sops = sopsy.Sops(sops_file)
+    sops.encrypt(COMPLEX_DATA)
+    before = utils.get_dict(sops_file.read_text())
+
+    new_data = deepcopy(COMPLEX_DATA)
+    new_data["list_values"] = ["item1", "item3", "item5"]
+
+    sops.smart_encrypt(new_data, ignore_order=ignore_order)
+
+    after = utils.get_dict(sops_file.read_text())
+    assert before != after
+    assert new_data == sops.decrypt()
+
+    assert before["simple_key"] == after["simple_key"]
+    assert before["another_key"] == after["another_key"]
+    assert before["list_values"] != after["list_values"]
+
+
+@pytest.mark.parametrize("ignore_order", [True, False])
+def test_smart_encrypt_key_list_stress_test(
+    tmp_path: Path, *, ignore_order: bool
+) -> None:
+    """Test sops.Sops.smart_encrypt function."""
+    sops_file = tmp_path / "secret.yaml"
+
+    data = {
+        "list": [
+            {
+                "id": 1,
+                "name": "item1",
+                "properties": {"prop1": "value1.1", "prop2": "value2.2"},
+            },
+            {
+                "id": 2,
+                "name": "item2",
+                "properties": {"prop1": "alpha", "prop2": "beta"},
+            },
+            {
+                "id": 3,
+                "name": "item3",
+                "properties": {"prop1": "gamma", "prop2": "delta"},
+            },
+            {
+                "id": 4,
+                "name": "item4",
+                "properties": {"prop1": "epsilon", "prop2": "zeta"},
+            },
+            {
+                "id": 5,
+                "name": "item5",
+                "properties": {"prop1": "eta", "prop2": "theta"},
+            },
+            {
+                "id": 6,
+                "name": "item6",
+                "properties": {"prop1": "iota", "prop2": "kappa"},
+            },
+            {
+                "id": 7,
+                "name": "item7",
+                "properties": {"prop1": "lambda", "prop2": "mu"},
+            },
+            {"id": 8, "name": "item8", "properties": {"prop1": "nu", "prop2": "xi"}},
+            {
+                "id": 9,
+                "name": "item9",
+                "properties": {"prop1": "omicron", "prop2": "pi"},
+            },
+            {
+                "id": 10,
+                "name": "item10",
+                "properties": {"prop1": "rho", "prop2": "sigma"},
+            },
+        ]
+    }
+    new_data = {
+        "list": [
+            {
+                "id": 7,
+                "name": "item7",
+                "properties": {"prop1": "lambda", "prop2": "mu"},
+            },
+            {
+                "id": 3,
+                "name": "item3_modified",
+                "properties": {"prop1": "gamma_new", "prop2": "delta"},
+            },
+            {
+                "id": 11,
+                "name": "item11",
+                "properties": {"prop1": "tau", "prop2": "upsilon"},
+            },
+            {
+                "id": 1,
+                "name": "item1",
+                "properties": {"prop1": "value1.1", "prop2": "value2.2"},
+            },
+            {
+                "id": 9,
+                "name": "item9",
+                "properties": {"prop1": "omicron", "prop2": "pi"},
+            },
+            {
+                "id": 12,
+                "name": "item12",
+                "properties": {"prop1": "phi", "prop2": "chi"},
+            },
+            {"id": 8, "name": "item8", "properties": {"prop1": "nu", "prop2": "xi"}},
+            {
+                "id": 6,
+                "name": "item6",
+                "properties": {"prop1": "iota_updated", "prop2": "kappa"},
+            },
+        ]
+    }
+
+    sops = sopsy.Sops(sops_file)
+    sops.encrypt(data)
+    before = utils.get_dict(sops_file.read_text())
+
+    sops.smart_encrypt(new_data, ignore_order=ignore_order)
+
+    after = utils.get_dict(sops_file.read_text())
+    assert before != after
+    assert new_data == sops.decrypt()
 
 
 def _not_return_sops_path(*_args: Any, **_kwargs: Any) -> None:

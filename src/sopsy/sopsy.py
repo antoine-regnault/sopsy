@@ -5,52 +5,15 @@ from __future__ import annotations
 import json
 import shutil
 import tempfile
-from enum import Enum
 from pathlib import Path
 from typing import Any
 
 import yaml
+from deepdiff import DeepDiff,  parse_path
 
 from sopsy.errors import SopsyCommandNotFoundError
-from sopsy.errors import SopsyError
 from sopsy.utils import build_config
 from sopsy.utils import run_cmd
-
-
-class SopsyInOutType(Enum):
-    """SOPS output types.
-
-    Intended to be passed on `Sops().input_type` and `Sops().output_type`.
-
-    Attributes:
-        BINARY (str): Binary type.
-        DOTENV (str): DotEnv type.
-        JSON (str): JSON type.
-        YAML (str): YAML type.
-    """
-
-    BINARY = "binary"
-    DOTENV = "dotenv"
-    JSON = "json"
-    YAML = "yaml"
-
-    def __str__(self) -> str:
-        """Return the string used for str() calls."""
-        return f"{self.value}"
-
-
-class SopsyInputSource(Enum):
-    """SOPS input source.
-
-    Used to determinie wether input data come from a file or stdin.
-
-    Attributes:
-        FILE (str): From an on-disk file.
-        STDIN (str): From stdin.
-    """
-
-    FILE = "file"
-    STDIN = "stdin"
 
 
 class Sops:
@@ -62,22 +25,15 @@ class Sops:
         global_args: The list of arguments that will be passed to the `sops` shell
             command. It can be used to customize it. Use it only if you know what you
             are doing.
-        input_source: Wether input data come from a file or stdin.
     """
 
-    def __init__(  # noqa: C901
+    def __init__(
         self,
-        file: str | Path | bytes,
+        file: str | Path,
         *,
         binary_path: str | Path | None = None,
         config: str | Path | None = None,
         config_dict: dict[str, Any] | None = None,
-        extract: str | None = None,
-        in_place: bool = False,
-        input_type: str | SopsyInOutType | None = None,
-        output: str | Path | None = None,
-        output_type: str | SopsyInOutType | None = None,
-        input_source: SopsyInputSource = SopsyInputSource.FILE,
     ) -> None:
         """Initialize SOPS object.
 
@@ -94,33 +50,12 @@ class Sops:
             file: Path to the SOPS file or content to encrypt/decrypt.
             config: Path to a custom SOPS config file.
             config_dict: Allow to pass SOPS config as a python dict.
-            extract: Extract a specific key or branch from the input document.
-            in_place: Write output back to the same file instead of stdout.
-            input_type: If not set, sops will use the file's extension to determine
-                the type.
-            output: Save the output after encryption or decryption to the file
-                specified.
-            output_type: If not set, sops will use the input file's extension to
-                determine the output format.
             binary_path: Path to the SOPS binary. If not defined it will search for it
                 in the PATH environment variable.
-            input_source: Wether input data come from a file or stdin.
         """
         self.bin: Path = Path(binary_path) if binary_path else Path("sops")
         self.file: str | Path | bytes = file
         self.global_args: list[str] = []
-        self.input_source: SopsyInputSource = input_source
-        if extract:
-            self.global_args.extend(["--extract", extract])
-        if in_place:
-            self.global_args.extend(["--in-place"])
-        if input_type:
-            self.global_args.extend(["--input-type", str(input_type)])
-            self.input_type: str | SopsyInOutType | None = input_type
-        if output:
-            self.global_args.extend(["--output", str(output)])
-        if output_type:
-            self.global_args.extend(["--output-type", str(output_type)])
 
         if isinstance(config, str):
             config = Path(config)
@@ -132,14 +67,6 @@ class Sops:
             config_tmp = fp.name
         self.config: list[str] = ["--config", config_tmp]
 
-        if input_source == SopsyInputSource.STDIN and not input_type:
-            msg = "When using stdin source, input MUST be specified"
-            raise SopsyError(msg)
-
-        if input_source == SopsyInputSource.STDIN and isinstance(file, Path):
-            msg = "Path type cannot be used with stdin input source."
-            raise SopsyError(msg)
-
         if not shutil.which(self.bin):
             msg = (
                 f"{self.bin} command not found, "
@@ -147,11 +74,11 @@ class Sops:
             )
             raise SopsyCommandNotFoundError(msg)
 
-    def decrypt(self, *, to_dict: bool = True) -> str | bytes | dict[str, Any] | None:
-        """Decrypt SOPS file.
+    def decrypt(self, *, to_dict: bool = True) -> str | dict[str, Any]:
+        """Return decrypted SOPS file.
 
         Examples:
-            >>> from sopsy import Sops, SopsyInOutType
+            >>> from sopsy import Sops
             >>> sops = Sops("secrets.json", output_type=SopsyInOutType.YAML)
             >>> sops.decrypt(to_dict=False)
             hello: world
@@ -162,27 +89,20 @@ class Sops:
         Returns:
             The output of the sops command.
         """
-        cmd = [str(self.bin), *self.config, "decrypt", *self.global_args]
-        if self.input_source == SopsyInputSource.STDIN:
-            cmd.extend(["--filename-override", f"dummy.{self.input_type}"])
-            input_data = self.file
-            assert not isinstance(input_data, Path)  # noqa: S101
-        else:
-            cmd.append(str(self.file))
-            input_data = None
-        return run_cmd(cmd, to_dict=to_dict, input_data=input_data)
+        cmd = [
+            str(self.bin),
+            *self.config,
+            "decrypt",
+            *self.global_args,
+            str(self.file),
+        ]
+        return run_cmd(cmd, to_dict=to_dict, input_data=None)
 
-    def encrypt(self, *, to_dict: bool = True) -> str | bytes | dict[str, Any] | None:
-        """Encrypt SOPS file.
-
-        Examples:
-            >>> import json
-            >>> from pathlib import Path
-            >>> from sopsy import Sops
-            >>> secrets = Path("secrets.json")
-            >>> secrets.write_text(json.dumps({"hello": "world"}))
-            >>> sops = Sops(secrets, in_place=True)
-            >>> sops.encrypt()
+    def encrypt(
+        self,
+        data: dict[str, Any],
+    ) -> None:
+        """Encrypt data to a SOPS encrypted file.
 
         Args:
             to_dict: Return the output as a Python dict.
@@ -190,15 +110,17 @@ class Sops:
         Returns:
             The output of the sops command.
         """
-        cmd = [str(self.bin), *self.config, "encrypt", *self.global_args]
-        if self.input_source == SopsyInputSource.STDIN:
-            cmd.extend(["--filename-override", f"dummy.{self.input_type}"])
-            input_data = self.file
-            assert not isinstance(input_data, Path)  # noqa: S101
-        else:
-            cmd.append(str(self.file))
-            input_data = None
-        return run_cmd(cmd, to_dict=to_dict, input_data=input_data)
+        cmd = [
+            str(self.bin),
+            *self.config,
+            "encrypt",
+            *self.global_args,
+            "--filename-override",
+            f"dummy.{self.file.name}",
+            "--output",
+            self.file,
+        ]
+        return run_cmd(cmd, to_dict=False, input_data=json.dumps(data))
 
     def get(self, key: str, *, default: Any = None) -> Any:  # noqa: ANN401
         """Get a specific key from a SOPS encrypted file.
@@ -242,7 +164,12 @@ class Sops:
         """Set a specific key in a SOPS encrypted file."""
         key_string = ""
         for k in key:
-            key_string += f'["{k}"]'
+            if isinstance(k, str):
+                key_string += f'["{k}"]'
+            elif isinstance(k, int):
+                key_string += f"[{k}]"
+            else:
+                raise ValueError(f"Invalid key type: {type(k)}")
         cmd = [
             str(self.bin),
             *self.config,
@@ -252,5 +179,84 @@ class Sops:
             key_string,
             "--value-stdin",
         ]
-
         return run_cmd(cmd, input_data=json.dumps(value), to_dict=False)
+
+    def unset(self, key: list[str]) -> None:
+        """Unset a specific key in a SOPS encrypted file."""
+        key_string = ""
+        for k in key:
+            if isinstance(k, str):
+                key_string += f'["{k}"]'
+            elif isinstance(k, int):
+                key_string += f"[{k}]"
+            else:
+                raise ValueError(f"Invalid key type: {type(k)}")
+        cmd = [
+            str(self.bin),
+            *self.config,
+            "unset",
+            str(self.file),
+            *self.global_args,
+            key_string,
+        ]
+        return run_cmd(cmd, input_data=key_string, to_dict=False)
+
+    def smart_encrypt(
+        self, new_data: dict[Any, Any], *, ignore_order: bool = False
+    ) -> None:
+        """
+        Encrypt a new data dictionary into a SOPS encrypted file.
+
+        If the file already exists, it will be decrypted and patched with the new data.
+        """
+        ## get decypted file content
+        if self.file.exists():
+            file_data = self.decrypt(to_dict=True)
+            self.reconcile(file_data, new_data, ignore_order=ignore_order)
+        else:
+            self.encrypt(new_data)
+
+    def reconcile(
+        self,
+        file_data: dict[Any, Any],
+        new_data: dict[Any, Any],
+        *,
+        ignore_order: bool = False,
+    ) -> None:
+
+        ddiff = DeepDiff(
+            file_data, new_data, verbose_level=2, ignore_order=ignore_order
+        )
+        if not ddiff:
+            return
+
+        # process differences for dict keys
+        for path, value in ddiff.get("values_changed", {}).items():
+            processed_path = parse_path(path)
+            self.set(processed_path, value["new_value"])
+
+        for path, value in ddiff.get("dictionary_item_added", {}).items():
+            processed_path = parse_path(path)
+            self.set(processed_path, value)
+
+        for path in ddiff.get("dictionary_item_removed", {}):
+            processed_path = parse_path(path)
+            self.unset(processed_path)
+
+        for path, value in ddiff.get("iterable_item_added", {}).items():
+            processed_path = parse_path(path)
+            self.set(processed_path, value)
+            # need to do this to avoid bad modifications on lists
+            self.reconcile(
+                self.decrypt(to_dict=True), new_data, ignore_order=ignore_order
+            )
+            break
+
+        for path in ddiff.get("iterable_item_removed", {}):
+            processed_path = parse_path(path)
+            self.unset(processed_path)
+            # need to do this to avoid bad modifications on lists
+            self.reconcile(
+                self.decrypt(to_dict=True), new_data, ignore_order=ignore_order
+            )
+            break
