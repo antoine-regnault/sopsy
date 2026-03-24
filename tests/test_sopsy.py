@@ -791,6 +791,30 @@ def test_smart_encrypt_key_list_stress_test(
     assert before != after
     assert new_data == sops.decrypt()
 
+def test_load_from_json_raw_data():
+    sops = sopsy.Sops.from_data(SECRET_JSON, file_type=sopsy.SopsyInOutType.JSON)
+    data = sops.decrypt()
+    assert data == PLAIN_DATA
+
+def test_load_from_yaml_raw_data():
+    sops = sopsy.Sops.from_data(SECRET_YAML, file_type=sopsy.SopsyInOutType.YAML)
+    data = sops.decrypt()
+    assert data == PLAIN_DATA
+
+def test_write_json_from_raw_data():
+    sops = sopsy.Sops.from_data(data="", file_type=sopsy.SopsyInOutType.JSON)
+    sops.smart_encrypt(PLAIN_DATA)
+    data = sops.decrypt()
+    assert data == PLAIN_DATA
+
+
+def test_write_yaml_from_raw_data():
+    sops = sopsy.Sops.from_data(data="", file_type=sopsy.SopsyInOutType.YAML)
+    sops.smart_encrypt(PLAIN_DATA)
+    data = sops.decrypt()
+    assert data == PLAIN_DATA
+
+
 
 def _not_return_sops_path(*_args: Any, **_kwargs: Any) -> None:
     return None

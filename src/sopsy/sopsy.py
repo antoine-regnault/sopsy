@@ -5,15 +5,38 @@ from __future__ import annotations
 import json
 import shutil
 import tempfile
+from enum import Enum
 from pathlib import Path
 from typing import Any
 
 import yaml
-from deepdiff import DeepDiff,  parse_path
+from deepdiff import DeepDiff, parse_path
 
 from sopsy.errors import SopsyCommandNotFoundError
 from sopsy.utils import build_config
 from sopsy.utils import run_cmd
+
+
+class SopsyInOutType(Enum):
+    """SOPS output types.
+
+    Intended to be passed on `Sops().input_type` and `Sops().output_type`.
+
+    Attributes:
+        BINARY (str): Binary type.
+        DOTENV (str): DotEnv type.
+        JSON (str): JSON type.
+        YAML (str): YAML type.
+    """
+
+    BINARY = "binary"
+    DOTENV = "dotenv"
+    JSON = "json"
+    YAML = "yaml"
+
+    def __str__(self) -> str:
+        """Return the string used for str() calls."""
+        return f"{self.value}"
 
 
 class Sops:
@@ -53,6 +76,7 @@ class Sops:
             binary_path: Path to the SOPS binary. If not defined it will search for it
                 in the PATH environment variable.
         """
+        self.isTemp = False
         self.bin: Path = Path(binary_path) if binary_path else Path("sops")
         self.file: str | Path | bytes = file
         self.global_args: list[str] = []
@@ -73,6 +97,30 @@ class Sops:
                 "you may need to install it and/or add it to your PATH"
             )
             raise SopsyCommandNotFoundError(msg)
+
+    def __del__(self) -> None:
+        """
+        Deletes the associated temporary file if the file is marked as temporary.
+
+        Summary:
+        This method is the destructor for the object. It is automatically called
+        when the object is garbage-collected. If the object represents a
+        temporary file (isTemp attribute is True), it deletes the file from
+        the filesystem by unlinking its path.
+        """
+        if self.isTemp:
+            Path(self.file).unlink()
+
+    @classmethod
+    def from_data(cls, data: str, file_type: SopsyInOutType) -> Sops:
+        """Create a Sops object from a Python dict."""
+        with tempfile.NamedTemporaryFile(
+            delete=False, suffix=f".{file_type}", mode="w"
+        ) as tmp:
+            tmp.write(data)
+            a = cls(Path(tmp.name))
+            a.is_temp = True
+            return a
 
     def decrypt(self, *, to_dict: bool = True) -> str | dict[str, Any]:
         """Return decrypted SOPS file.
@@ -210,7 +258,7 @@ class Sops:
         If the file already exists, it will be decrypted and patched with the new data.
         """
         ## get decypted file content
-        if self.file.exists():
+        if self.file.exists() and self.file.read_text() != "":
             file_data = self.decrypt(to_dict=True)
             self.reconcile(file_data, new_data, ignore_order=ignore_order)
         else:
