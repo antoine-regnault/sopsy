@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from deepdiff import DeepDiff, parse_path
+from deepdiff import DeepDiff
+from deepdiff import parse_path
 
 from sopsy.errors import SopsyCommandNotFoundError
 from sopsy.utils import build_config
@@ -112,13 +113,15 @@ class Sops:
             Path(self.file).unlink()
 
     @classmethod
-    def from_data(cls, data: str, file_type: SopsyInOutType) -> Sops:
+    def from_data(
+        cls, data: str, file_type: SopsyInOutType, config_dict: dict | None = None
+    ) -> Sops:
         """Create a Sops object from a Python dict."""
         with tempfile.NamedTemporaryFile(
             delete=False, suffix=f".{file_type}", mode="w"
         ) as tmp:
             tmp.write(data)
-            a = cls(Path(tmp.name))
+            a = cls(Path(tmp.name), config_dict=config_dict)
             a.is_temp = True
             return a
 
